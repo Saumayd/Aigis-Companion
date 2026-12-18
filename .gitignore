@@ -1,0 +1,8 @@
+*.exe
+*.pdb
+*.zip
+bin/
+out/
+result.txt
+*-self-test.txt
+.vs/
