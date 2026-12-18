@@ -57,7 +57,12 @@ static class Program
             work.Start(false,100); Check(work.Phase==1 && work.Remaining(110)==1490,"focus start");
             work.Pause(110); Check(work.Remaining(400)==1490,"focus pause");
             work.Resume(500); Check(!work.Tick(1989) && work.Tick(1990) && work.Phase==2,"focus completion");
-            var pref = new Prefs(); pref.Size=7; Check(Prefs.Parse(pref.Encode()).Size==104, "settings validation");
+            Check(PetSizing.Fit(1040,new Size(1700,1200),true)==1040,"full 5x size");
+            int fit=PetSizing.Fit(1040,new Size(800,560),true);
+            Check(fit<1040 && fit+PetSizing.BadgeHeight(fit)+16<=560 && PetSizing.Width(fit)+16<=800,"fit short display");
+            Check(PetSizing.Width(PetSizing.Fit(1040,new Size(350,1000),true))+16<=350,"fit narrow display");
+            Check(Prefs.Parse("size=832").Size==832 && Prefs.Parse("size=104").Size==104,"old and new preferences");
+            var pref = new Prefs(); pref.Size=7; Check(Prefs.Parse(pref.Encode()).Size==156, "settings validation");
             if (desktop)
             {
                 Application.EnableVisualStyles(); Application.SetCompatibleTextRenderingDefault(false);
@@ -83,7 +88,7 @@ static class Program
                     Check(controlsPassed,"timer badge and shortcut actions");
                 }
             }
-            File.WriteAllText(path,"PASS: all 74 populated cells, 16 gaze directions, animation timing, focus transitions, settings" + (desktop ? ", layered desktop launch, cancelled-close recovery, and timer badge / shortcut actions." : "."));
+            File.WriteAllText(path,"PASS: all 74 populated cells, 16 gaze directions, animation timing, focus transitions, settings" + (desktop ? ", layered desktop launch, cancelled-close recovery, and timer badge / shortcut actions, and large-size fitting." : "."));
             return 0;
         }
         catch(Exception e) { File.WriteAllText(path,"FAIL: "+e); return 1; }
@@ -149,7 +154,7 @@ sealed class Focus
 sealed class Prefs
 {
     internal bool Gaze=true, Reduced=false, Top=true, TimerBadge=true, Shortcuts=false;
-    internal int Size=104, X=int.MinValue, Y=int.MinValue;
+    internal int Size=156, X=int.MinValue, Y=int.MinValue;
     static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AigisDesktop");
     static readonly string PathName = Path.Combine(DirectoryPath,"settings.txt");
     internal static Prefs Load()
@@ -165,7 +170,7 @@ sealed class Prefs
             string[] s=line.Trim().Split('='); int i; bool b;
             if(s.Length!=2)continue;
             switch(s[0]){
-                case "size": if(int.TryParse(s[1],out i) && (i==78||i==104||i==156||i==208))p.Size=i;break;
+                case "size": if(int.TryParse(s[1],out i) && Array.IndexOf(PetSizing.Presets,i)>=0)p.Size=i;break;
                 case "x": if(int.TryParse(s[1],out i))p.X=i;break;
                 case "y": if(int.TryParse(s[1],out i))p.Y=i;break;
                 case "gaze": if(bool.TryParse(s[1],out b))p.Gaze=b;break;
@@ -192,6 +197,20 @@ sealed class Prefs
     }
 }
 
+static class PetSizing
+{
+    internal static readonly int[] Presets={78,104,156,208,312,416,624,832,1040};
+    internal static int Width(int artHeight){return Math.Max(1,(int)Math.Round(artHeight*192.0/208));}
+    internal static int BadgeHeight(int artHeight){return Math.Max(24,Math.Min(44,artHeight/12));}
+    internal static int Fit(int preferred,Size work,bool reserveBadge)
+    {
+        int h=Math.Min(preferred,Math.Max(1,work.Height-16));
+        while(h>1 && (Width(h)>Math.Max(1,work.Width-16) ||
+              h+(reserveBadge ? BadgeHeight(h) : 0)>Math.Max(1,work.Height-16))) h--;
+        return h;
+    }
+}
+
 sealed class Pet : Form
 {
     readonly Bitmap atlas;
@@ -204,8 +223,10 @@ sealed class Pet : Form
     readonly Focus focus=new Focus();
     readonly bool testing;
     readonly ToolStripMenuItem show, pause, focusStatus, gaze, reduced, top, badge, shortcuts;
-    readonly ToolStripMenuItem[] scale = new ToolStripMenuItem[4];
-    static readonly int[] Sizes = {78,104,156,208};
+    static readonly int[] Sizes=PetSizing.Presets;
+    readonly ToolStripMenuItem[] scale=new ToolStripMenuItem[PetSizing.Presets.Length];
+    int artHeight;
+    double grabX,grabY;
     int state=0, lastKey=-1, direction=-1, dragRow=1, lastSecond=-1, pendingClick=-1;
     long started, gazeChanged, dragMotion, clickDue;
     bool pressed, dragging, renderingFailed, shortcutsBound;
@@ -213,7 +234,7 @@ sealed class Pet : Form
     Size drawnSize;
     const int HotkeyShow=0xA150, HotkeyFocus=0xA151;
     const uint HotkeyModifiers=0x4003; // NOREPEAT | CONTROL | ALT
-    Point startPointer, startLocation, lastPointer;
+    Point startPointer,lastPointer;
     internal bool Rendered {get;private set;}
     internal bool IsTicking {get{return tick.Enabled;}}
     internal bool RenderFailed {get{return renderingFailed;}}
@@ -224,9 +245,11 @@ sealed class Pet : Form
         atlas=Sprite.Open(); icon=Sprite.Icon(); prefs=testing?new Prefs():Prefs.Load();
         AutoScaleMode=AutoScaleMode.None; FormBorderStyle=FormBorderStyle.None; ShowInTaskbar=false;
         StartPosition=FormStartPosition.Manual; Text="Aigis Desktop"; Icon=icon; TopMost=prefs.Top;
-        ApplySize();
-        var screen = Screen.PrimaryScreen.WorkingArea;
-        Location = prefs.X==int.MinValue||prefs.Y==int.MinValue ? new Point(screen.Right-Width-24,screen.Bottom-Height-16) : Clamp(new Point(prefs.X,prefs.Y));
+        bool saved=prefs.X!=int.MinValue && prefs.Y!=int.MinValue;
+        Point savedPoint=new Point(prefs.X,prefs.Y);
+        Rectangle screen=saved?Screen.FromPoint(savedPoint).WorkingArea:Screen.PrimaryScreen.WorkingArea;
+        ApplySize(screen);
+        Location=ClampTo(saved?savedPoint:new Point(screen.Right-Width-24,screen.Bottom-Height-16),screen);
         menu=new ContextMenuStrip();
         show=Add(menu.Items,"Hide Aigis",Toggle);
         var interact=new ToolStripMenuItem("Play animation");menu.Items.Add(interact);
@@ -247,15 +270,15 @@ sealed class Pet : Form
         shortcuts=Add(menu.Items,"Enable keyboard shortcuts",ToggleShortcuts);
         shortcuts.ToolTipText="Ctrl+Alt+A: show or hide. Ctrl+Alt+F: start or pause focus.";
         var sizes=new ToolStripMenuItem("Size");menu.Items.Add(sizes);
-        string[] labels={"Small","Medium","Large","Extra large"};
+        string[] labels={"Tiny","Small","Medium","Large (1×)","XL (1.5×)","XXL (2×)","Giant (3×)","Colossal (4×)","Titan (5×)"};
         for(int i=0;i<Sizes.Length;i++)
         {
             int t=i;
-            scale[i]=Add(sizes.DropDownItems,labels[i],delegate{Point p=Location;int bottom=Bottom;prefs.Size=Sizes[t];ApplySize();Location=Clamp(new Point(p.X,bottom-Height));Changed();});
+            scale[i]=Add(sizes.DropDownItems,labels[i]+" · "+Sizes[i]+" px",delegate{ChooseSize(Sizes[t]);});
         }
-        Add(menu.Items,"Reset position",delegate{var r=Screen.PrimaryScreen.WorkingArea;Location=new Point(r.Right-Width-24,r.Bottom-Height-16);Save();});
+        Add(menu.Items,"Reset position",delegate{var r=Screen.PrimaryScreen.WorkingArea;ApplySize(r);Location=ClampTo(new Point(r.Right-Width-24,r.Bottom-Height-16),r);Changed();});
         menu.Items.Add(new ToolStripSeparator());
-        Add(menu.Items,"About Aigis",delegate{MessageBox.Show("Aigis Companion 1.1\n\nClick to wave, double-click to jump, and drag to move. The tray icon shows settings and the focus timer.\n\nUnofficial Persona 3 fan companion. Works offline; no sign-in or telemetry.","Aigis Desktop",MessageBoxButtons.OK,MessageBoxIcon.Information);});
+        Add(menu.Items,"About Aigis",delegate{MessageBox.Show("Aigis Companion 1.2\n\nClick to wave, double-click to jump, and drag to move. The tray icon shows settings and the focus timer.\n\nUnofficial Persona 3 fan companion. Works offline; no sign-in or telemetry.","Aigis Desktop",MessageBoxButtons.OK,MessageBoxIcon.Information);});
         Add(menu.Items,"Exit",Close);
         menu.Opening+=delegate{UpdateMenu();};
         ContextMenuStrip=menu;
@@ -285,14 +308,35 @@ sealed class Pet : Form
     {
         var item=new ToolStripMenuItem(label);item.Click+=delegate{action();};items.Add(item);return item;
     }
-    int BadgeHeight {get{return prefs.TimerBadge && focus.Phase!=0 ? 24 : 0;}}
-    void ApplySize(){Size=new Size((int)Math.Round(prefs.Size*192.0/208),prefs.Size+BadgeHeight);}
+    int BadgeHeight {get{return prefs.TimerBadge && focus.Phase!=0 ? PetSizing.BadgeHeight(artHeight) : 0;}}
+    void ApplySize(Rectangle area)
+    {
+        artHeight=PetSizing.Fit(prefs.Size,area.Size,prefs.TimerBadge);
+        var next=new Size(PetSizing.Width(artHeight),artHeight+BadgeHeight);
+        if(Size!=next){Size=next;lastKey=-1;}
+    }
+    Rectangle CurrentWorkArea()
+    {
+        return Screen.FromRectangle(Bounds).WorkingArea;
+    }
+    void ChooseSize(int preference)
+    {
+        Rectangle area=CurrentWorkArea();
+        Point old=Location;
+        int foot=old.Y+artHeight;
+        int center=old.X+Width/2;
+        prefs.Size=preference;
+        ApplySize(area);
+        Location=ClampTo(new Point(center-Width/2,foot-artHeight),area);Changed();
+    }
     void RefreshLayout()
     {
-        int desired=prefs.Size+BadgeHeight;
-        if(Height==desired)return;
+        if(dragging)return;
+        Rectangle area=CurrentWorkArea();
         Point old=Location;
-        ApplySize();Location=Clamp(old);lastKey=-1;
+        ApplySize(area);
+        Point next=ClampTo(old,area);
+        if(next!=old)Location=next;
     }
     void StartFocus(bool rest)
     {
@@ -350,11 +394,16 @@ sealed class Pet : Form
         UseShortcut(HotkeyShow);bool hidden=!Visible;
         UseShortcut(HotkeyShow);bool restored=Visible;
         focus.Reset();RefreshLayout();Step();
-        return started && paused && resumed && hidden && restored && Height==height;
+        bool reset=Height==height;
+        ChooseSize(1040);
+        Step();
+        Rectangle area=CurrentWorkArea();
+        bool largeFits=area.Contains(Bounds) && artHeight>156 && prefs.Size==1040 && Rendered && drawnSize==Size;
+        ChooseSize(156);
+        return started && paused && resumed && hidden && restored && reset && largeFits;
     }
-    Point Clamp(Point p)
+    Point ClampTo(Point p,Rectangle r)
     {
-        Rectangle r=Screen.FromRectangle(new Rectangle(p,Size)).WorkingArea;
         return new Point(Math.Max(r.Left,Math.Min(p.X,r.Right-Width)),Math.Max(r.Top,Math.Min(p.Y,r.Bottom-Height)));
     }
     void Save(){if(testing)return;prefs.X=Left;prefs.Y=Top;prefs.Save();}
@@ -362,7 +411,7 @@ sealed class Pet : Form
     void Toggle()
     {
         if(Visible){Save();Hide();tick.Interval=250;}
-        else{Location=Clamp(Location);lastKey=-1;Show();tick.Interval=32;Step();}
+        else{RefreshLayout();lastKey=-1;Show();tick.Interval=32;Step();}
         UpdateMenu();
     }
     void Play(int row)
@@ -373,7 +422,9 @@ sealed class Pet : Form
     void OnDown(object sender,MouseEventArgs e)
     {
         if(e.Button!=MouseButtons.Left)return;
-        pressed=true;dragging=false;startPointer=lastPointer=Cursor.Position;startLocation=Location;Capture=true;
+        pressed=true;dragging=false;startPointer=lastPointer=Cursor.Position;
+        grabX=(double)e.X/Math.Max(1,Width);grabY=(double)e.Y/Math.Max(1,Height);
+        Capture=true;
     }
     void OnMove(object sender,MouseEventArgs e)
     {
@@ -385,7 +436,10 @@ sealed class Pet : Form
         {
             if(p.X!=lastPointer.X)dragRow=p.X<lastPointer.X?2:1;
             if(p!=lastPointer)dragMotion=clock.ElapsedMilliseconds;
-            Location=Clamp(new Point(startLocation.X+p.X-startPointer.X,startLocation.Y+p.Y-startPointer.Y));lastPointer=p;
+            Rectangle work=Screen.FromPoint(p).WorkingArea;
+            ApplySize(work);
+            Location=ClampTo(new Point(p.X-(int)Math.Round(grabX*Width),p.Y-(int)Math.Round(grabY*Height)),work);
+            lastPointer=p;
         }
     }
     void OnUp(object sender,MouseEventArgs e)
@@ -416,7 +470,7 @@ sealed class Pet : Form
             if(!testing)tray.ShowBalloonTip(3000,"Aigis",focus.Phase==2?"Focus complete. Take a five-minute break.":"Break over.",ToolTipIcon.Info);
             if(Visible && !prefs.Reduced)Play(focus.Phase==2?3:4);
         }
-        int secs=(int)Now;if(secs!=lastSecond){lastSecond=secs;UpdateMenu();}
+        int secs=(int)Now;if(secs!=lastSecond){lastSecond=secs;RefreshLayout();UpdateMenu();}
         if(!Visible)return;
         if(pendingClick>=0 && ms>=clickDue){int p=pendingClick;pendingClick=-1;Play(p);}
         if(prefs.Reduced){Draw(0,6);return;}
@@ -429,8 +483,9 @@ sealed class Pet : Form
         }
         if(prefs.Gaze&&!pressed)
         {
-            Point c=Cursor.Position;double x=c.X-(Left+Width*.5),y=c.Y-(Top+prefs.Size*.28);
-            if(x*x+y*y>625 && x*x+y*y<122500)
+            Point c=Cursor.Position;double x=c.X-(Left+Width*.5),y=c.Y-(Top+artHeight*.28);
+            double near=Math.Max(25,artHeight*.10), far=Math.Max(350,artHeight*.85);
+            if(x*x+y*y>near*near && x*x+y*y<far*far)
             {
                 if(!((direction>=0)&&(ms-gazeChanged<85)))
                 {
@@ -450,19 +505,21 @@ sealed class Pet : Form
     }
     void PaintBadge(Graphics g,string label)
     {
-        int w=Math.Min(Width-4,96), x=(Width-w)/2, y=prefs.Size+2;
-        var pill=new Rectangle(x,y,w,20);
+        int h=BadgeHeight-4;
+        int w=Math.Min(Width-4,Math.Max(88,h*4)), x=(Width-w)/2, y=artHeight+2;
+        if(w<h || h<4)return;
+        var pill=new Rectangle(x,y,w,h);
         g.CompositingMode=CompositingMode.SourceOver;
         g.SmoothingMode=SmoothingMode.AntiAlias;
         g.TextRenderingHint=System.Drawing.Text.TextRenderingHint.AntiAliasGridFit;
         using(var path=new GraphicsPath())
         using(var bg=new SolidBrush(Color.FromArgb(234,24,24,39)))
         using(var border=new Pen(focus.Phase==2?Color.FromArgb(103,198,211):Color.FromArgb(230,188,99)))
-        using(var font=new Font("Segoe UI",9,FontStyle.Bold,GraphicsUnit.Pixel))
+        using(var font=new Font("Segoe UI",Math.Max(10,(float)(h*.53)),FontStyle.Bold,GraphicsUnit.Pixel))
         using(var layout=new StringFormat { Alignment=StringAlignment.Center,LineAlignment=StringAlignment.Center })
         {
-            path.AddArc(x,y,20,20,90,180);
-            path.AddArc(x+w-20,y,20,20,270,180);path.CloseFigure();
+            path.AddArc(x,y,h,h,90,180);
+            path.AddArc(x+w-h,y,h,h,270,180);path.CloseFigure();
             g.FillPath(bg,path);g.DrawPath(border,path);
             g.DrawString(label,font,Brushes.White,pill,layout);
         }
@@ -478,7 +535,7 @@ sealed class Pet : Form
             {
                 g.CompositingMode=CompositingMode.SourceCopy;g.InterpolationMode=InterpolationMode.NearestNeighbor;
                 g.PixelOffsetMode=PixelOffsetMode.Half;
-                g.DrawImage(atlas,new Rectangle(0,0,Width,prefs.Size),Sprite.Cell(row,col),GraphicsUnit.Pixel);
+                g.DrawImage(atlas,new Rectangle(0,0,Width,artHeight),Sprite.Cell(row,col),GraphicsUnit.Pixel);
                 if(label!=null)PaintBadge(g,label);
             }
             try { Native.Draw(Handle,Location,frame); }
@@ -531,6 +588,8 @@ static class Native
     [DllImport("gdi32.dll")] static extern IntPtr SelectObject(IntPtr dc,IntPtr obj);
     [DllImport("gdi32.dll")] static extern bool DeleteObject(IntPtr obj);
     [DllImport("gdi32.dll")] static extern IntPtr CreateDIBSection(IntPtr hdc,ref BitmapInfo info,uint usage,out IntPtr bits,IntPtr section,uint offset);
+    [DllImport("kernel32.dll", EntryPoint="RtlMoveMemory")]
+    static extern void CopyMemory(IntPtr destination,IntPtr source,UIntPtr length);
     internal static void Draw(IntPtr hwnd,Point location,Bitmap frame)
     {
         IntPtr hdc=CreateCompatibleDC(IntPtr.Zero),bits,bmp=IntPtr.Zero,prior=IntPtr.Zero;
@@ -543,8 +602,11 @@ static class Native
             var data=frame.LockBits(new Rectangle(Point.Empty,frame.Size),ImageLockMode.ReadOnly,PixelFormat.Format32bppPArgb);
             try
             {
-                byte[] bytes=new byte[frame.Width*4];
-                for(int y=0;y<frame.Height;y++){Marshal.Copy(IntPtr.Add(data.Scan0,y*data.Stride),bytes,0,bytes.Length);Marshal.Copy(bytes,0,IntPtr.Add(bits,y*bytes.Length),bytes.Length);}
+                int rowBytes=frame.Width*4;
+                if(data.Stride==rowBytes)
+                    CopyMemory(bits,data.Scan0,new UIntPtr((uint)(rowBytes*frame.Height)));
+                else for(int y=0;y<frame.Height;y++)
+                    CopyMemory(IntPtr.Add(bits,y*rowBytes),IntPtr.Add(data.Scan0,y*data.Stride),new UIntPtr((uint)rowBytes));
             }
             finally{frame.UnlockBits(data);}
             prior=SelectObject(hdc,bmp);

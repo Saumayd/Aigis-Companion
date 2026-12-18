@@ -1,4 +1,4 @@
-# Aigis Companion
+﻿# Aigis Companion
 
 A small, unofficial Persona 3-inspired desktop companion for Windows 10/11 x64. Aigis stays on your desktop, reacts to clicks and drags, and can keep a focus timer in view. Runs offline with no account, telemetry, or administrator access.
 
@@ -11,12 +11,13 @@ Build with the steps below, or extract a packaged Windows ZIP and open `Aigis.ex
 | Wave / jump | Click / double-click Aigis |
 | Move her | Drag Aigis |
 | Show / hide, change size, or reduce motion | Right-click Aigis or her tray icon |
+| Make her bigger | **Size → Giant, Colossal, or Titan** (up to 5×; fits the current display) |
 | Focus or break | Right-click → **Focus timer** for a 25-minute focus block or a 5-minute break |
 | Hide the countdown without stopping the timer | **Focus timer → Show countdown on desktop** |
 | Show / hide with the keyboard | Opt in with **Enable keyboard shortcuts**, then use **Ctrl+Alt+A** |
 | Start, pause, or resume focus with the keyboard | With shortcuts enabled, press **Ctrl+Alt+F** |
 
-The app does not register keys unless you turn shortcuts on. If either shortcut is already taken, neither is enabled. A hidden Aigis still keeps time and shows a Windows notification when a block ends. **Exit** closes the app and stops the current timer. Appearance, position, and shortcut preferences stay in `%LOCALAPPDATA%\AigisDesktop\settings.txt`.
+The app does not register keys unless you turn shortcuts on. If either shortcut is already taken, neither is enabled. A hidden Aigis still keeps time and shows a Windows notification when a block ends. **Exit** closes the app and stops the current timer. Aigis uses crisp nearest-neighbor scaling, keeps her feet in place when resized where possible, and fits large sizes to the available screen. Appearance, position, and shortcut preferences stay in `%LOCALAPPDATA%\AigisDesktop\settings.txt`.
 
 ## Build from source
 
@@ -36,6 +37,6 @@ Get-Content .\result.txt
 $p.ExitCode
 ```
 
-Add `--desktop` after the report filename to also test a short desktop launch, the timer badge, the shortcut actions, and close cancellation in an interactive Windows session. Tests don’t write settings or register global keys.
+Add `--desktop` after the report filename to also test a short desktop launch, the timer badge, the shortcut actions, oversized display fitting, and close cancellation in an interactive Windows session. Tests don’t write settings or register global keys.
 
 The `assets/` art was made for this project. Aigis and Persona 3 belong to their respective rights holders. This is a fan project, not affiliated with or endorsed by ATLUS or SEGA.
