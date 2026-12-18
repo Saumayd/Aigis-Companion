@@ -13,6 +13,12 @@ using System.Collections.Generic;
 using System.Text;
 using Timer = System.Windows.Forms.Timer;
 
+[assembly: AssemblyTitle("Aigis Companion")]
+[assembly: AssemblyProduct("Aigis Companion")]
+[assembly: AssemblyDescription("An unofficial Persona 3-inspired Windows desktop pet")]
+[assembly: AssemblyVersion("1.4.0.0")]
+[assembly: AssemblyFileVersion("1.4.0.0")]
+
 static class Program
 {
     [STAThread]
@@ -54,6 +60,12 @@ static class Program
                 }
             }
             for(int i=0;i<16;i++) { double a=i*Math.PI/8; Check(Motion.Direction(Math.Sin(a),-Math.Cos(a))==i,"gaze "+i); }
+            Check(Motion.NextDirection(15,2)==0 && Motion.NextDirection(0,14)==15 && Motion.NextDirection(-1,5)==5,"shortest gaze arc");
+            Check(Motion.GroundedFrame(1)==1 && Motion.GroundedFrame(6)==5,"grounded stop frames");
+            var panel=new Rectangle(1920,0,1920,1080);
+            Check(DesktopCover.Covers(panel,panel,false) && !DesktopCover.Covers(panel,panel,true) &&
+                !DesktopCover.Covers(new Rectangle(0,0,1920,1080),panel,false) &&
+                !DesktopCover.Covers(new Rectangle(1920,0,1920,1040),panel,false),"fullscreen monitor geometry");
             Check(Motion.Frame(0,1099)>=0 && Motion.Frame(0,1100)==0 && Motion.Frame(4,Motion.Length(4))==-1, "clip timing");
             var routineTest=new Routine();
             Check(routineTest.Tick(80000,0,true,true)==1,"walk starts");
@@ -69,10 +81,10 @@ static class Program
             Check(fit<1040 && fit+PetSizing.BadgeHeight(fit)+16<=560 && PetSizing.Width(fit)+16<=800,"fit short display");
             Check(PetSizing.Width(PetSizing.Fit(1040,new Size(350,1000),true))+16<=350,"fit narrow display");
             Check(Prefs.Parse("size=832").Size==832 && Prefs.Parse("size=104").Size==104,"old and new preferences");
-            var saved=new Prefs { Personality=false, PassThrough=true };
+            var saved=new Prefs { Personality=false, PassThrough=true, Fullscreen=false };
             saved.Spots["DISPLAY_TEST"]=new Point(140,360);
             var copy=Prefs.Parse(saved.Encode());
-            Check(!copy.Personality && copy.PassThrough && copy.Spots["DISPLAY_TEST"]==new Point(140,360),"companion settings round trip");
+            Check(!copy.Personality && copy.PassThrough && !copy.Fullscreen && copy.Spots["DISPLAY_TEST"]==new Point(140,360),"companion settings round trip");
             var pref = new Prefs(); pref.Size=7; Check(Prefs.Parse(pref.Encode()).Size==156, "settings validation");
             if (desktop)
             {
@@ -99,7 +111,7 @@ static class Program
                     Check(controlsPassed,"timer badge and shortcut actions");
                 }
             }
-            File.WriteAllText(path,"PASS: all 74 populated cells, 16 gaze directions, animation timing, focus transitions, companion routines, settings" + (desktop ? ", layered desktop launch, cancelled-close recovery, and timer badge / shortcut actions, large-size fitting, and click-through recovery." : "."));
+            File.WriteAllText(path,"PASS: all 74 populated cells, 16 gaze directions, animation timing, gaze path, fullscreen geometry, focus transitions, companion routines, settings" + (desktop ? ", layered desktop launch, cancelled-close recovery, and timer badge / shortcut actions, large-size fitting, and click-through recovery and fullscreen visibility." : "."));
             return 0;
         }
         catch(Exception e) { File.WriteAllText(path,"FAIL: "+e); return 1; }
@@ -142,6 +154,24 @@ static class Motion
         return 0;
     }
     internal static int Direction(double x,double y) { return ((int)Math.Round(Math.Atan2(x,-y)*8/Math.PI)+16)%16; }
+    internal static int NextDirection(int current,int target)
+    {
+        if(current<0 || current==target)return target;
+        int delta=(target-current+16)%16;
+        return (current+(delta<=8?1:15))%16;
+    }
+    internal static int GroundedFrame(int last){return last<4?1:5;}
+}
+
+static class DesktopCover
+{
+    internal static bool Covers(Rectangle window,Rectangle screen,bool normalMaximized)
+    {
+        if(normalMaximized || screen.Width<1 || screen.Height<1)return false;
+        const int tolerance=2;
+        return window.Left<=screen.Left+tolerance && window.Top<=screen.Top+tolerance &&
+            window.Right>=screen.Right-tolerance && window.Bottom>=screen.Bottom-tolerance;
+    }
 }
 
 sealed class Focus
@@ -180,7 +210,7 @@ sealed class Routine
 
 sealed class Prefs
 {
-    internal bool Gaze=true, Reduced=false, Top=true, TimerBadge=true, Shortcuts=false, Personality=true, PassThrough=false;
+    internal bool Gaze=true, Reduced=false, Top=true, TimerBadge=true, Shortcuts=false, Personality=true, PassThrough=false, Fullscreen=true;
     internal readonly Dictionary<string,Point> Spots=new Dictionary<string,Point>(StringComparer.OrdinalIgnoreCase);
     internal int Size=156, X=int.MinValue, Y=int.MinValue;
     static readonly string DirectoryPath = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData),"AigisDesktop");
@@ -217,6 +247,7 @@ sealed class Prefs
                 case "shortcuts": if(bool.TryParse(s[1],out b))p.Shortcuts=b;break;
                 case "personality": if(bool.TryParse(s[1],out b))p.Personality=b;break;
                 case "passthrough": if(bool.TryParse(s[1],out b))p.PassThrough=b;break;
+                case "fullscreen": if(bool.TryParse(s[1],out b))p.Fullscreen=b;break;
             }
         }
         return p;
@@ -224,8 +255,8 @@ sealed class Prefs
     internal string Encode()
     {
         var encoded=new StringBuilder(string.Format(CultureInfo.InvariantCulture,
-            "size={0}\nx={1}\ny={2}\ngaze={3}\nreduced={4}\ntop={5}\nbadge={6}\nshortcuts={7}\npersonality={8}\npassthrough={9}\n",
-            Size,X,Y,Gaze,Reduced,Top,TimerBadge,Shortcuts,Personality,PassThrough));
+            "size={0}\nx={1}\ny={2}\ngaze={3}\nreduced={4}\ntop={5}\nbadge={6}\nshortcuts={7}\npersonality={8}\npassthrough={9}\nfullscreen={10}\n",
+            Size,X,Y,Gaze,Reduced,Top,TimerBadge,Shortcuts,Personality,PassThrough,Fullscreen));
         foreach(var spot in Spots)
             encoded.AppendFormat(CultureInfo.InvariantCulture,"monitor:{0}={1},{2}\n",spot.Key,spot.Value.X,spot.Value.Y);
         return encoded.ToString();
@@ -266,7 +297,11 @@ sealed class Pet : Form
     readonly Stopwatch clock=Stopwatch.StartNew();
     readonly Focus focus=new Focus();
     readonly Routine routine=new Routine();
-    readonly ToolStripMenuItem screens, personality, passthrough;
+    readonly ToolStripMenuItem screens, personality, passthrough, fullScreenSetting;
+    bool wantVisible=true, sheltered;
+    long nextCoverCheck, actionReady, neutralUntil, settleUntil;
+    int settleRow=1, settleFrame=1, lastDragFrame;
+    string deferredNotice;
     bool roaming;
     Point roamOrigin;
     long roamStarted;
@@ -321,6 +356,7 @@ sealed class Pet : Form
         top=Add(menu.Items,"Always on top",delegate{prefs.Top=!prefs.Top;TopMost=prefs.Top;Changed();});
         personality=Add(menu.Items,"Companion routines",delegate{prefs.Personality=!prefs.Personality;Changed();});
         passthrough=Add(menu.Items,"Click-through (use tray to turn off)",delegate{SetPassThrough(!prefs.PassThrough);});
+        fullScreenSetting=Add(menu.Items,"Hide during fullscreen",delegate{prefs.Fullscreen=!prefs.Fullscreen;nextCoverCheck=0;Changed();});
         screens=new ToolStripMenuItem("Move to display");menu.Items.Add(screens);
         screens.DropDownOpening+=delegate{FillScreens();};FillScreens();
         shortcuts=Add(menu.Items,"Enable keyboard shortcuts",ToggleShortcuts);
@@ -334,7 +370,7 @@ sealed class Pet : Form
         }
         Add(menu.Items,"Reset position",delegate{var r=Screen.PrimaryScreen.WorkingArea;ApplySize(r);Location=ClampTo(new Point(r.Right-Width-24,r.Bottom-Height-16),r);Changed();});
         menu.Items.Add(new ToolStripSeparator());
-        Add(menu.Items,"About Aigis",delegate{MessageBox.Show("Aigis Companion 1.3\n\nClick to wave, double-click to jump, and drag to move. The tray icon shows settings and the focus timer.\n\nUnofficial Persona 3 fan companion. Works offline; no sign-in or telemetry.","Aigis Desktop",MessageBoxButtons.OK,MessageBoxIcon.Information);});
+        Add(menu.Items,"About Aigis",delegate{MessageBox.Show("Aigis Companion 1.4\n\nClick to wave, double-click to jump, and drag to move. The tray icon shows settings and the focus timer.\n\nUnofficial Persona 3 fan companion. Works offline; no sign-in or telemetry.","Aigis Desktop",MessageBoxButtons.OK,MessageBoxIcon.Information);});
         Add(menu.Items,"Exit",Close);
         menu.Opening+=delegate{StopRoam(true);routine.Defer(clock.ElapsedMilliseconds);FillScreens();UpdateMenu();};
         ContextMenuStrip=menu;
@@ -514,10 +550,13 @@ sealed class Pet : Form
         Point home=Location;
         routine.Tick(0,0,false,false);
         bool walked=CompanionStep(120000,0,false) && CompanionStep(120600,0,false) && Location!=home;
-        bool settled=!CompanionStep(122500,0,false) && Location==home;
+        bool settled=CompanionStep(122500,0,false) && !roaming && Location==home && settleUntil>clock.ElapsedMilliseconds;
         if(!passes || !recovered)throw new InvalidOperationException("Layered click-through toggle or recovery failed.");
         if(!walked || !settled)throw new InvalidOperationException("Companion walk or settle failed: "+walked+"/"+settled);
-        return started && paused && resumed && hidden && restored && reset && largeFits;
+        Shelter(true);bool hidForFullscreen=!Visible && wantVisible;
+        Toggle();Shelter(false);bool respectedManualHide=!Visible && !wantVisible;
+        Toggle();Shelter(true);Shelter(false);bool reappeared=Visible;
+        return started && paused && resumed && hidden && restored && reset && largeFits && hidForFullscreen && respectedManualHide && reappeared;
     }
     Point ClampTo(Point p,Rectangle r)
     {
@@ -536,20 +575,49 @@ sealed class Pet : Form
     void Changed(){StopRoam(true);routine.Defer(clock.ElapsedMilliseconds);pendingClick=-1;lastKey=-1;direction=-1;Save();UpdateMenu();Step();}
     void Toggle()
     {
-        if(Visible){StopRoam(true);Save();Hide();tick.Interval=250;}
-        else{RefreshLayout();lastKey=-1;Show();tick.Interval=32;Step();}
+        wantVisible=!wantVisible;
+        if(!wantVisible){StopRoam(true);Save();}
+        UpdateVisibility();
+        if(Visible)Step();
         UpdateMenu();
+    }
+    void Shelter(bool enabled)
+    {
+        if(sheltered==enabled)return;
+        sheltered=enabled;
+        if(enabled)
+        {
+            StopRoam(true);pendingClick=-1;pressed=dragging=false;Capture=false;
+            state=0;direction=-1;settleUntil=neutralUntil=0;
+        }
+        UpdateVisibility();UpdateMenu();
+        if(!enabled && deferredNotice!=null)
+        {
+            if(!testing)tray.ShowBalloonTip(3000,"Aigis",deferredNotice,ToolTipIcon.Info);
+            deferredNotice=null;
+        }
+    }
+    void UpdateVisibility()
+    {
+        bool shouldShow=wantVisible && !sheltered;
+        if(shouldShow && !Visible){RefreshLayout();lastKey=-1;Show();}
+        if(!shouldShow && Visible)Hide();
+        tick.Interval=shouldShow?32:220;
     }
     void Play(int row)
     {
-        if(!Visible)Toggle();if(prefs.Reduced)return;
-        StopRoam(true);routine.Defer(clock.ElapsedMilliseconds);
-        state=row;started=clock.ElapsedMilliseconds;lastKey=-1;
+        if(!wantVisible)Toggle();
+        if(!Visible || prefs.Reduced)return;
+        StopRoam(true);
+        long ms=clock.ElapsedMilliseconds;
+        routine.Defer(ms);settleUntil=neutralUntil=0;
+        actionReady=ms+(state==0 && direction<0 ? 0 : 55);
+        state=row;started=actionReady;direction=-1;lastKey=-1;
     }
     void OnDown(object sender,MouseEventArgs e)
     {
         if(e.Button!=MouseButtons.Left || prefs.PassThrough)return;
-        StopRoam(false);routine.Defer(clock.ElapsedMilliseconds);
+        StopRoam(false);routine.Defer(clock.ElapsedMilliseconds);settleUntil=neutralUntil=0;
         pressed=true;dragging=false;startPointer=lastPointer=Cursor.Position;
         grabX=(double)e.X/Math.Max(1,Width);grabY=(double)e.Y/Math.Max(1,Height);
         Capture=true;
@@ -574,16 +642,16 @@ sealed class Pet : Form
     {
         if(e.Button!=MouseButtons.Left||!pressed)return;
         bool moved=dragging;pressed=false;dragging=false;Capture=false;started=clock.ElapsedMilliseconds;
-        if(moved){state=0;Save();return;}
+        if(moved){state=0;BeginSettle(dragRow,lastDragFrame);Save();return;}
         if(pendingClick==3 && clock.ElapsedMilliseconds<=clickDue){pendingClick=-1;Play(4);}
         else{pendingClick=3;clickDue=clock.ElapsedMilliseconds+SystemInformation.DoubleClickTime;}
     }
     void UpdateMenu()
     {
-        show.Text=Visible?"Hide Aigis":"Show Aigis";
+        show.Text=wantVisible?(sheltered?"Hide Aigis (paused for fullscreen)":"Hide Aigis"):"Show Aigis";
         gaze.Checked=prefs.Gaze;reduced.Checked=prefs.Reduced;top.Checked=prefs.Top;
         badge.Checked=prefs.TimerBadge;shortcuts.Checked=shortcutsBound;
-        personality.Checked=prefs.Personality;passthrough.Checked=prefs.PassThrough;
+        personality.Checked=prefs.Personality;passthrough.Checked=prefs.PassThrough;fullScreenSetting.Checked=prefs.Fullscreen;
         for(int i=0;i<Sizes.Length;i++)scale[i].Checked=Sizes[i]==prefs.Size;
         pause.Enabled=focus.Phase!=0;pause.Text=focus.Paused?"Resume timer":"Pause timer";
         int left=(int)Math.Ceiling(focus.Remaining(Now));
@@ -593,23 +661,33 @@ sealed class Pet : Form
     void Step()
     {
         long ms=clock.ElapsedMilliseconds;
+        if(!testing && ms>=nextCoverCheck)
+        {
+            nextCoverCheck=ms+240;
+            Shelter(prefs.Fullscreen && Native.IsFullscreenOver(Screen.FromRectangle(Bounds).Bounds));
+        }
         if(focus.Tick(Now))
         {
             RefreshLayout();
-            if(!testing)tray.ShowBalloonTip(3000,"Aigis",focus.Phase==2?"Focus complete. Take a five-minute break.":"Break over.",ToolTipIcon.Info);
+            string notice=focus.Phase==2?"Focus complete. Take a five-minute break.":"Break over.";
+            if(sheltered)deferredNotice=notice;
+            else if(!testing)tray.ShowBalloonTip(3000,"Aigis",notice,ToolTipIcon.Info);
             if(Visible && !prefs.Reduced && focus.Phase==2)Play(3);
         }
         int secs=(int)Now;if(secs!=lastSecond){lastSecond=secs;RefreshLayout();UpdateMenu();}
         if(!Visible)return;
         if(pendingClick>=0 && ms>=clickDue){int p=pendingClick;pendingClick=-1;Play(p);}
         if(prefs.Reduced){Draw(0,6);return;}
-        if(dragging && ms-dragMotion<120){Draw(dragRow,Motion.Frame(dragRow,ms-started));return;}
+        if(dragging && ms-dragMotion<120){lastDragFrame=Motion.Frame(dragRow,Math.Max(0,ms-started));Draw(dragRow,lastDragFrame);return;}
         if(state!=0)
         {
+            if(ms<actionReady){Draw(0,6);return;}
             int frame=Motion.Frame(state,ms-started);
             if(frame>=0){Draw(state,frame);return;}
-            state=0;started=ms;
+            state=0;started=ms;neutralUntil=ms+80;
         }
+        if(ms<settleUntil){Draw(settleRow,settleFrame);return;}
+        if(ms<neutralUntil){Draw(0,6);return;}
         if(CompanionStep(ms,testing?0:Native.IdleMilliseconds(),!testing && Rectangle.Inflate(Bounds,48,36).Contains(Cursor.Position)))return;
         if(prefs.Gaze&&!pressed)
         {
@@ -617,15 +695,20 @@ sealed class Pet : Form
             double near=Math.Max(25,artHeight*.10), far=Math.Max(350,artHeight*.85);
             if(x*x+y*y>near*near && x*x+y*y<far*far)
             {
-                if(!((direction>=0)&&(ms-gazeChanged<85)))
+                if(direction<0 || ms-gazeChanged>=45)
                 {
                     int d=Motion.Direction(x,y);
-                    if(d!=direction){direction=d;gazeChanged=ms;}
+                    if(d!=direction){direction=Motion.NextDirection(direction,d);gazeChanged=ms;}
                 }
                 if(direction>=0){Draw(9+direction/8,direction%8);return;}
             }
         }
         direction=-1;Draw(0,Motion.Frame(0,ms-started));
+    }
+    void BeginSettle(int row,int last)
+    {
+        settleRow=row;settleFrame=Motion.GroundedFrame(last);
+        settleUntil=clock.ElapsedMilliseconds+90;neutralUntil=settleUntil+80;
     }
     void StopRoam(bool returnHome)
     {
@@ -656,7 +739,7 @@ sealed class Pet : Form
         }
         if(!roaming)return false;
         long elapsed=ms-roamStarted;
-        if(!canWalk || elapsed>=2400){StopRoam(true);return false;}
+        if(!canWalk || elapsed>=2400){int r0=roamDistance>0?2:1;StopRoam(true);BeginSettle(r0,Motion.Frame(r0,elapsed));Draw(settleRow,settleFrame);return true;}
         bool outbound=elapsed<1200;
         double fraction=outbound?elapsed/1200.0:(2400-elapsed)/1200.0;
         double ease=fraction*fraction*(3-2*fraction);
@@ -743,6 +826,27 @@ static class Native
 {
     internal const int TransparentStyle=0x20;
     const int ExtendedStyle=-20;
+    [StructLayout(LayoutKind.Sequential)] struct WinRect { public int Left,Top,Right,Bottom; }
+    [DllImport("user32.dll")] static extern IntPtr GetForegroundWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetShellWindow();
+    [DllImport("user32.dll")] static extern IntPtr GetDesktopWindow();
+    [DllImport("user32.dll")] static extern uint GetWindowThreadProcessId(IntPtr hwnd,out uint process);
+    [DllImport("kernel32.dll")] static extern uint GetCurrentProcessId();
+    [DllImport("user32.dll")] static extern bool IsIconic(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool IsZoomed(IntPtr hwnd);
+    [DllImport("user32.dll")] static extern bool GetWindowRect(IntPtr hwnd,out WinRect bounds);
+    [DllImport("dwmapi.dll")] static extern int DwmGetWindowAttribute(IntPtr hwnd,int attribute,out WinRect bounds,int size);
+    internal static bool IsFullscreenOver(Rectangle screen)
+    {
+        IntPtr hwnd=GetForegroundWindow();
+        if(hwnd==IntPtr.Zero || hwnd==GetShellWindow() || hwnd==GetDesktopWindow() || IsIconic(hwnd))return false;
+        uint pid;
+        if(GetWindowThreadProcessId(hwnd,out pid)==0 || pid==GetCurrentProcessId())return false;
+        WinRect w;
+        if(DwmGetWindowAttribute(hwnd,9,out w,Marshal.SizeOf(typeof(WinRect)))!=0 && !GetWindowRect(hwnd,out w))return false;
+        bool normalMaximized=IsZoomed(hwnd) && (GetWindowLong(hwnd,-16)&0x00C00000)!=0;
+        return DesktopCover.Covers(Rectangle.FromLTRB(w.Left,w.Top,w.Right,w.Bottom),screen,normalMaximized);
+    }
     [StructLayout(LayoutKind.Sequential)] struct LastInput { public uint Size, Time; }
     [DllImport("user32.dll")] static extern bool GetLastInputInfo(ref LastInput info);
     [DllImport("user32.dll",EntryPoint="GetWindowLongW")] static extern int GetWindowLong(IntPtr hwnd,int index);
